@@ -31,7 +31,7 @@ from app.schemas.staff import (
     AttendanceImportRowError,
 )
 from app.security import hash_password
-from app.services.department_normalization import canonicalize_department, derive_department_campus
+from app.services.department_normalization import canonicalize_department, derive_department_campus, fill_missing_campus
 
 
 @dataclass
@@ -713,8 +713,7 @@ class AttendanceImportService:
                 if canonical_department.canonical_name and existing_employee.departamento != canonical_department.canonical_name:
                     existing_employee.departamento = canonical_department.canonical_name
                 canonical_campus = canonical_department.campus or derive_department_campus(row.departamento_raw)
-                if canonical_campus and existing_employee.campus != canonical_campus:
-                    existing_employee.campus = canonical_campus
+                fill_missing_campus(existing_employee, canonical_campus)
                 self._ensure_department_link(employee=existing_employee, department_name=row.departamento_raw)
                 continue
             email = f"emp-{employee_id}@pendiente.local"
@@ -860,8 +859,7 @@ class AttendanceImportService:
             canonical_campus = canonical_department.campus or derive_department_campus(department_name)
             if canonical_name and department.name != canonical_name:
                 department.name = canonical_name
-            if canonical_campus and department.campus != canonical_campus:
-                department.campus = canonical_campus
+            fill_missing_campus(department, canonical_campus)
         with self._db.no_autoflush:
             existing_aliases = {
                 self._normalize_value(alias)

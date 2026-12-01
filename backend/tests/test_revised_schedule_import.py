@@ -101,3 +101,15 @@ def test_preview_blocks_whole_week_excludes_bajas_and_preserves_absent(tmp_path)
         assert r['issues'][0]['status']=='Baja excluida'
         assert [p['employee_id'] for p in r['absent']]==[3]
         assert not db.new and not db.dirty
+
+
+def test_trailing_blank_columns_and_placeholder(tmp_path):
+    import pytest
+    w=Workbook();s=w.active
+    s.append(['empleadoId','EmpleadoNombre','escClave','progClave','matClave','matNombre','gpoClave','diaLetra','Inicio','Fin',None])
+    s.append([0,'SIN MAESTRO','','','','','','Lunes','07:00','09:00',' '])
+    s.append([1,'PEREZ LOPEZ ANA','','','','','','Lunes','07:00','09:00',None])
+    p=tmp_path/'source.xlsx';w.save(p)
+    assert len(read_source(p))==1
+    s.cell(3,11,'unexpected');w.save(p)
+    with pytest.raises(ValueError,match='adicional'):read_source(p)

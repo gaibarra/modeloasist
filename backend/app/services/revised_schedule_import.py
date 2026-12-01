@@ -39,12 +39,16 @@ def read_source(path):
     for sheet in book:
         if sheet.max_row == 1 and sheet.cell(1, 1).value is None:
             continue
-        header = [normalized(v) for v in next(sheet.iter_rows(values_only=True))]
+        header = [normalized(v or "") for v in next(sheet.iter_rows(values_only=True))]
         expected = ['empleadoId', 'EmpleadoNombre', 'escClave', 'progClave', 'matClave', 'matNombre', 'gpoClave', 'diaLetra', 'Inicio', 'Fin']
-        if header != [normalized(v) for v in expected]:
+        if header[:10] != [normalized(v) for v in expected] or any(header[10:]):
             raise ValueError('Encabezados inesperados: ' + sheet.title)
         for number, row in enumerate(sheet.iter_rows(min_row=2, values_only=True), 2):
             if not any(v is not None for v in row):
+                continue
+            if any(str(v or '').strip() for v in row[10:]):
+                raise ValueError(f'Columna adicional no vacía: {sheet.title}:{number}')
+            if normalized(row[1] or '') == normalized('SIN MAESTRO'):
                 continue
             key = str(row[0]) if row[0] is not None else f'missing:{sheet.title}:{number}'
             p = groups.setdefault(key, dict(source_id=key, names=[], rows=[], blocks=defaultdict(list), errors=[]))

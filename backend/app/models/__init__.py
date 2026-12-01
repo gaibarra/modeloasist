@@ -43,3 +43,5 @@ __all__ = [
 	"StaffAttendanceExemption",
 	"StaffUser",
 ]
+
+from .programmed_hours import ProgrammedHours, ProgrammedHoursImport

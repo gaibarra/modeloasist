@@ -545,7 +545,7 @@ export default async function StaffMobilePage({ searchParams }: StaffPageProps) 
       ? left.employee_name.localeCompare(right.employee_name, "es-MX")
       : getRowSeverity(right) - getRowSeverity(left) || left.employee_name.localeCompare(right.employee_name, "es-MX"));
   const selectedDepartmentLabel = selectedDepartment
-    ? `${selectedDepartment.campus ? `${selectedDepartment.campus} · ` : ""}${selectedDepartment.name}`
+    ? `${selectedDepartment.campus?.trim() || "Sin sede"} · ${selectedDepartment.name}`
     : "Sin selección";
   const periodSwitchHref = buildStaffHref(params, { view: "period" });
   const individualSwitchHref = buildStaffHref(params, { view: "individual" });
@@ -644,7 +644,7 @@ export default async function StaffMobilePage({ searchParams }: StaffPageProps) 
                   >
                     {departments.map((department) => (
                       <option key={department.id} value={department.id}>
-                        {department.campus ? `${department.campus} · ` : ""}
+                        {`${department.campus?.trim() || "Sin sede"} · `}
                         {department.name}
                       </option>
                     ))}
@@ -679,7 +679,10 @@ export default async function StaffMobilePage({ searchParams }: StaffPageProps) 
                   Reporte de horas semanal
                 </button>
                 <Link href={`/staff/contracts?department_id=${selectedDepartmentId}`} className="ghost-button min-h-12 px-5 py-3 text-sm xl:col-span-2">Contratos y horarios pendientes</Link>
-                {canViewCampusHours(user.email) && <button type="submit" formAction="/staff/campus-hours" className="primary-button min-h-12 px-5 py-3 text-sm xl:col-span-2">Reporte ejecutivo por campus</button>}
+                {canViewCampusHours(user.email) && <div className="grid gap-3 md:col-span-2 md:grid-cols-2 xl:col-span-5">
+                  <button type="submit" formAction="/staff/campus-hours" className="primary-button min-h-12 whitespace-normal px-5 py-3 text-sm">Reporte ejecutivo por campus</button>
+                  <button type="submit" formAction="/staff/department-hours" disabled={!selectedDepartment} className="primary-button min-h-12 whitespace-normal px-5 py-3 text-sm">Reporte ejecutivo por departamento · {selectedDepartment?.name ?? "Sin departamento seleccionado"}</button>
+                </div>}
               </form>
               <div className="mt-4 hidden items-center justify-between gap-3 lg:flex">
                 <PeriodFilterNavigation currentParams={params} activeFilter={activePeriodFilter} />

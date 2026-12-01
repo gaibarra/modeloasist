@@ -792,6 +792,7 @@ def get_campus_hours(
     start_date: date,
     end_date: date,
     export: bool = False,
+    department_id: int | None = None,
     actor: AuthenticatedActor = Depends(require_staff_actor),
     analytics: AnalyticsService = Depends(get_analytics_service),
     db: Session = Depends(get_db),
@@ -804,9 +805,18 @@ def get_campus_hours(
     _resolve_week_period(start_date=start_date, end_date=end_date)
     if (end_date - start_date).days != 6:
         raise HTTPException(status_code=400, detail="Selecciona una sola semana completa, de lunes a domingo")
-    report = campus_report(db, analytics, campus, start_date, end_date)
+    department = None
+    if department_id is not None:
+        department = db.get(Department, department_id)
+        if department is None or not department.active:
+            raise HTTPException(status_code=404, detail="Departamento no disponible")
+        if not department.campus or not department.campus.strip():
+            raise HTTPException(status_code=400, detail="El departamento no tiene sede registrada")
+        if department.campus != campus:
+            raise HTTPException(status_code=400, detail="El departamento no pertenece al campus indicado")
+    report = campus_report(db, analytics, campus, start_date, end_date, department=department)
     if export:
-        return Response(report_csv(report), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="reporte-ejecutivo-campus.csv"', "Cache-Control": "private, no-store"})
+        return Response(report_csv(report), media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="reporte-ejecutivo-departamento.csv"' if department is not None else 'attachment; filename="reporte-ejecutivo-campus.csv"', "Cache-Control": "private, no-store"})
     response.headers["Cache-Control"] = "private, no-store"
     return report
 

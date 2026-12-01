@@ -56,7 +56,7 @@ def authorize(db, email, active=True, role="staff"):
     app.dependency_overrides[get_current_actor] = lambda: actor
 
 
-@pytest.mark.parametrize("email", ["gaibarra@hotmail.com", "duchliz@modelo.edu.mx", "GAIBARRA@HOTMAIL.COM"])
+@pytest.mark.parametrize("email", ["gaibarra@hotmail.com", "duchliz@modelo.edu.mx", "GAIBARRA@HOTMAIL.COM", "eail@modelo.edu.mx", " EAIL@MODELO.EDU.MX "])
 def test_authorized_report_and_export_without_department_scope(db, client, email):
     authorize(db, email)
     result = client.get("/staff/campus-hours", params=QUERY)
@@ -77,6 +77,8 @@ def test_authorized_report_and_export_without_department_scope(db, client, email
     ("other@example.com", True, "staff"),
     ("gaibarra@hotmail.com", False, "staff"),
     ("gaibarra@hotmail.com", True, "employee"),
+    ("eail@modelo.edu.mx", False, "staff"),
+    ("eail@modelo.edu.mx", True, "employee"),
 ])
 def test_denied_including_other_superadmins_and_csv(db, client, email, active, role):
     authorize(db, email, active, role)
@@ -182,7 +184,9 @@ def test_three_figures_are_independent(db, monkeypatch):
     report = campus_report(db, analytics, "Mérida", START, END)
     result = report["rows"][0]
     assert result["labor_contract_seconds"] == 144000
-    assert result["scheduled_seconds"] == result["worked_seconds"] == 28800
+    assert result["scheduled_seconds"] is None
+    assert result["worked_seconds"] == 28800
+    assert result["worked_scheduled_difference_seconds"] is None
 
 
 def test_justified_hours_follow_date_override_in_weekly_campus_and_csv(db, client):
@@ -238,7 +242,59 @@ def test_incomplete_reference_excluded_from_rows_totals_csv_and_weekly(db,client
     db.commit()
     report=campus_report(db,AnalyticsService(db),'Mérida',START,END)
     assert report['rows']==[]
-    assert report['totals']==dict(employees=0,labor_contract_seconds=0,scheduled_seconds=0,worked_seconds=0)
+    assert report['totals']==dict(employees=0,labor_contract_seconds=0,scheduled_seconds=0,worked_seconds=0,pending_programmed=0)
     assert 'PÉREZ' not in report_csv(report)
     response=client.get('/staff/weekly-hours',params={'department_id':3,'start_date':str(START),'end_date':str(END)})
     assert response.status_code==200 and response.json()['rows']==[]
+
+
+@pytest.mark.parametrize("email", ["gaibarra@hotmail.com", "duchliz@modelo.edu.mx", "eail@modelo.edu.mx"])
+def test_department_report_filters_before_totals_and_exports(db, client, email):
+    from app.models import StaffSemesterSchedule
+    db.add(Department(id=5,code='OTHER',name='Otro departamento',campus='Mérida'))
+    db.add(EmployeeDepartment(employee_id=2,department_id=5,is_primary=False))
+    db.add(StaffSemesterSchedule(employee_id=2,academic_year=2025,semester=1))
+    add_report_contract(db,2)
+    db.commit()
+    authorize(db,email)
+    campus=client.get('/staff/campus-hours',params=QUERY).json()
+    result=client.get('/staff/campus-hours',params=QUERY|{'department_id':3})
+    assert result.status_code==200
+    report=result.json()
+    assert report['department_id']==3 and report['department_name']=='CME-DTI'
+    assert len(campus['rows'])==2 and [r['employee_id'] for r in report['rows']]==[1]
+    assert report['totals']['employees']==1
+    assert report['totals']['labor_contract_seconds']==2400*60
+    assert report['rows']==[r for r in campus['rows'] if r['employee_id']==1]
+    csv=client.get('/staff/campus-hours',params=QUERY|{'department_id':3,'export':True})
+    assert csv.status_code==200 and 'departamento.csv' in csv.headers['content-disposition']
+    assert 'CME-DTI' in csv.text and 'OTRA PERSONA' not in csv.text
+
+
+@pytest.mark.parametrize('department_id,status',[(999,404),(4,400)])
+def test_department_invalid_or_wrong_campus(db,client,department_id,status):
+    authorize(db,'gaibarra@hotmail.com')
+    assert client.get('/staff/campus-hours',params=QUERY|{'department_id':department_id}).status_code==status
+
+
+def test_department_inactive_and_empty(db,client):
+    db.add(Department(id=5,code='EMPTY',name='Vacío',campus='Mérida'));db.commit()
+    authorize(db,'duchliz@modelo.edu.mx')
+    response=client.get('/staff/campus-hours',params=QUERY|{'department_id':5})
+    assert response.status_code==200 and response.json()['totals']['employees']==0
+    db.get(Department,5).active=False;db.commit()
+    assert client.get('/staff/campus-hours',params=QUERY|{'department_id':5}).status_code==404
+
+
+def test_department_report_does_not_expand_privileges(db,client):
+    authorize(db,'other@example.com')
+    for export in [False,True]:
+        assert client.get('/staff/campus-hours',params=QUERY|{'department_id':3,'export':export}).status_code==403
+
+
+def test_department_missing_campus_is_explicit_error(db,client):
+    authorize(db,'eail@modelo.edu.mx')
+    db.get(Department,3).campus=None;db.commit()
+    result=client.get('/staff/campus-hours',params=QUERY|{'department_id':3})
+    assert result.status_code==400
+    assert result.json()['detail']=='El departamento no tiene sede registrada'

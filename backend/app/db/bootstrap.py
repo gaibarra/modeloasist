@@ -11,7 +11,7 @@ from app.models.employee import Employee
 from app.models.employee_credential import EmployeeCredential
 from app.models.staff_access import Department, DepartmentAlias, EmployeeDepartment, StaffDepartmentScope, StaffUser
 from app.security import hash_password
-from app.services.department_normalization import canonicalize_department, derive_department_campus
+from app.services.department_normalization import canonicalize_department, derive_department_campus, fill_missing_campus
 
 _STAFF_ACCESS_TABLES = {
     "departments",
@@ -85,8 +85,7 @@ def sync_department_catalog(db: Session) -> None:
             employee.departamento = canonical_department.canonical_name
             changed = True
         canonical_campus = canonical_department.campus or derive_department_campus(canonical_department.raw_name)
-        if canonical_campus and employee.campus != canonical_campus:
-            employee.campus = canonical_campus
+        if fill_missing_campus(employee, canonical_campus):
             changed = True
         alias_candidates = {
             _normalize_value(alias)
@@ -97,7 +96,7 @@ def sync_department_catalog(db: Session) -> None:
             continue
         department = next((alias_map[alias] for alias in alias_candidates if alias in alias_map), None)
         if department is None:
-            campus = (employee.campus or canonical_department.campus or derive_department_campus(employee.departamento)) or None
+            campus = (canonical_campus or employee.campus) or None
             department = Department(
                 code=_build_department_code(canonical_department.canonical_name),
                 name=canonical_department.canonical_name,
@@ -117,6 +116,8 @@ def sync_department_catalog(db: Session) -> None:
                 alias_map[_normalize_value(alias_value)] = department
             changed = True
         else:
+            if fill_missing_campus(department, canonical_campus):
+                changed = True
             for alias_value in canonical_department.aliases:
                 normalized_alias = _normalize_value(alias_value)
                 if normalized_alias and normalized_alias not in alias_map:

@@ -8,9 +8,10 @@ from sqlalchemy import select
 from app.models import Employee, EmployeeDepartment, Department
 from app.services.weekly_hours import summarize_weekly_hours
 from app.services.labor_contracts import enrich_weekly
+from app.services.programmed_hours import reference_map, reference_seconds
 from app.services.report_eligibility import is_baja_label
 
-RECTOR_REPORT_EMAILS = frozenset({"gaibarra@hotmail.com", "duchliz@modelo.edu.mx"})
+RECTOR_REPORT_EMAILS = frozenset({"gaibarra@hotmail.com", "duchliz@modelo.edu.mx", "eail@modelo.edu.mx"})
 REPORT_CAMPUSES = ("Chetumal", "Montejo", "Mérida", "Valladolid")
 
 
@@ -44,15 +45,23 @@ def report_departments(db, employee_ids, campus):
     return excluded, {eid: ' / '.join(sorted(names, key=alphabetic_key)) for eid, names in departments.items()}
 
 
-def campus_report(db, analytics, campus, start, end):
-    attendance = analytics.staff_period_attendance(period_start=start, period_end=end, campus=campus)
+def campus_report(db, analytics, campus, start, end, department=None):
+    scope = {"department_id": department.id} if department is not None else {"campus": campus}
+    attendance = analytics.staff_period_attendance(period_start=start, period_end=end, **scope)
     summaries = enrich_weekly(db, summarize_weekly_hours(attendance), start, end, campus=campus)
     excluded, departments = report_departments(db, [r['employee_id'] for r in summaries], campus)
+    references = reference_map(db, [r["employee_id"] for r in summaries], start, end)
     rows = []
     for row, original in zip(summaries, attendance):
         if row['employee_id'] in excluded or row['labor_contract_seconds'] is None:
             continue
+        scheduled = reference_seconds(references.get(row['employee_id'], []), start, end)
+        row['scheduled_seconds'] = scheduled
+        row['scheduled_contract_difference_seconds'] = scheduled - row['labor_contract_seconds'] if scheduled is not None else None
+        row['worked_scheduled_difference_seconds'] = row['worked_seconds'] - scheduled if scheduled is not None else None
         notes = []
+        if scheduled is None:
+            notes.append('Horas programadas pendientes')
         if row["labor_contract_seconds"] is None:
             notes.append("Sin referencia contractual completa")
         if not any(day.schedule_intervals for day in original.days):
@@ -71,12 +80,15 @@ def campus_report(db, analytics, campus, start, end):
             "employee_id", "employee_name", "labor_contract_seconds", "scheduled_seconds", "worked_seconds",
             "scheduled_contract_difference_seconds", "worked_scheduled_difference_seconds",
         )} | {"observations": "; ".join(notes) or "—",
-              "department_name": departments.get(row['employee_id'], 'Sin departamento')})
+              "department_name": department.name if department is not None else departments.get(row['employee_id'], 'Sin departamento')})
     rows.sort(key=lambda row: (alphabetic_key(row["employee_name"]), row["employee_id"]))
     all_contracts = all(r["labor_contract_seconds"] is not None for r in rows)
-    return {"campus": campus, "start_date": start, "end_date": end, "rows": rows,
+    return {"campus": campus, "department_id": department.id if department is not None else None,
+            "department_name": department.name if department is not None else None,
+            "start_date": start, "end_date": end, "rows": rows,
             "totals": {"employees": len(rows), "labor_contract_seconds": sum(r["labor_contract_seconds"] for r in rows) if all_contracts else None,
-                       "scheduled_seconds": sum(r["scheduled_seconds"] for r in rows), "worked_seconds": sum(r["worked_seconds"] for r in rows)}}
+                       "scheduled_seconds": sum(r["scheduled_seconds"] for r in rows) if all(r["scheduled_seconds"] is not None for r in rows) else None,
+                       "pending_programmed": sum(r["scheduled_seconds"] is None for r in rows), "worked_seconds": sum(r["worked_seconds"] for r in rows)}}
 
 
 def hours(value):
@@ -98,5 +110,5 @@ def report_csv(report):
         if department.lstrip().startswith(('=', '+', '-', '@')):
             department = "'" + department
         writer.writerow([report["campus"], report["start_date"], report["end_date"], name, department,
-                         *[hours(row[key]) for key in ("labor_contract_seconds", "scheduled_seconds", "worked_seconds", "scheduled_contract_difference_seconds", "worked_scheduled_difference_seconds")], row["observations"]])
+                         *[("Horas programadas pendientes" if key == "scheduled_seconds" and row[key] is None else hours(row[key])) for key in ("labor_contract_seconds", "scheduled_seconds", "worked_seconds", "scheduled_contract_difference_seconds", "worked_scheduled_difference_seconds")], row["observations"]])
     return "\ufeff" + output.getvalue()
